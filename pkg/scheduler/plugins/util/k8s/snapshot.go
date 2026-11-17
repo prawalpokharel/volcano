@@ -248,6 +248,20 @@ func (s *Snapshot) RemoveDeletedNodesFromSnapshot(currentNodeNames map[string]bo
 	}
 }
 
+// RemoveNodesNotIn removes the nodes for which exists returns false from the snapshot.
+// Unlike RemoveDeletedNodesFromSnapshot it does not need a set of all node names.
+func (s *Snapshot) RemoveNodesNotIn(exists func(nodeName string) bool) {
+	var nodesToDelete []string
+	for nodeName := range s.nodeNameToIndex {
+		if !exists(nodeName) {
+			nodesToDelete = append(nodesToDelete, nodeName)
+		}
+	}
+	for _, nodeName := range nodesToDelete {
+		s.DeleteNode(nodeName)
+	}
+}
+
 // updateAffinityList updates an affinity list based on node changes
 func (s *Snapshot) updateAffinityList(nodeName string) {
 	hasAffinity := len(s.fwkInfo.nodeInfoMap[nodeName].GetPodsWithAffinity()) > 0
