@@ -29,6 +29,7 @@ import (
 	agentapi "volcano.sh/volcano/pkg/agentscheduler/api"
 	"volcano.sh/volcano/pkg/agentscheduler/metrics"
 	"volcano.sh/volcano/pkg/scheduler/api"
+	k8sutil "volcano.sh/volcano/pkg/scheduler/plugins/util/k8s"
 	k8sschedulingqueue "volcano.sh/volcano/third_party/kubernetes/pkg/scheduler/backend/queue"
 )
 
@@ -451,6 +452,51 @@ func TestCheckAndBindPod(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestCheckAndBindPodAfterNodeReAdded tests that pods keep binding to a node
+// that is removed from the cache and added again with the same name
+func TestCheckAndBindPodAfterNodeReAdded(t *testing.T) {
+	cache, schedulingQueue := mockForTest()
+	defer cache.cancel()
+
+	binder := NewConflictAwareBinder(cache, schedulingQueue)
+	cache.ConflictAwareBinder = binder
+	snapshot := k8sutil.NewEmptySnapshot()
+
+	// Bind a pod the way a worker does: refresh the snapshot, then suggest the node from the snapshot.
+	bindPod := func(podName string) {
+		t.Helper()
+		if err := cache.UpdateSnapshot(snapshot); err != nil {
+			t.Fatalf("UpdateSnapshot failed: %v", err)
+		}
+		node, err := snapshot.GetVolcanoNodeInfo("node-1")
+		if err != nil {
+			t.Fatalf("GetVolcanoNodeInfo(node-1) failed: %v", err)
+		}
+
+		task := api.NewTaskInfo(createTestPod(podName, podName))
+		schedCtx := &agentapi.SchedulingContext{Task: task}
+		binder.CheckAndBindPod(&agentapi.PodScheduleResult{
+			SchedCtx:       schedCtx,
+			SuggestedNodes: []*api.NodeInfo{node},
+			BindContext:    &agentapi.BindContext{SchedCtx: schedCtx},
+		})
+
+		if _, bound := cache.Nodes["node-1"].info.Tasks[api.PodKey(task.Pod)]; !bound {
+			t.Errorf("Expected %s to be bound to node-1", podName)
+		}
+	}
+
+	setupCacheWithNode(cache, "node-1")
+	bindPod("pod-1")
+
+	if err := cache.RemoveNode("node-1"); err != nil {
+		t.Fatalf("RemoveNode(node-1) failed: %v", err)
+	}
+	setupCacheWithNode(cache, "node-1")
+	bindPod("pod-2")
+	bindPod("pod-3")
 }
 
 func mockForTest() (*SchedulerCache, k8sschedulingqueue.SchedulingQueue) {

@@ -36,6 +36,7 @@ func TestUpdateSnapshot(t *testing.T) {
 		wantPresent       []string
 		wantAbsent        []string
 		wantNodesInBinder map[string]int
+		wantMilliCPU      map[string]float64
 	}{
 		{
 			name: "clone NodesInBinder into snapshot",
@@ -136,14 +137,78 @@ func TestUpdateSnapshot(t *testing.T) {
 			wantAbsent:  []string{"deleted-node"},
 		},
 		{
+			name: "remove node removed from cache from snapshot",
+			setup: func(sc *SchedulerCache) {
+				addReadyNode(t, sc, "alive-node")
+				addReadyNode(t, sc, "removed-node")
+			},
+			prepareSnapshot: func(sc *SchedulerCache, snapshot *k8sutil.Snapshot) {
+				if err := sc.UpdateSnapshot(snapshot); err != nil {
+					t.Fatalf("seed UpdateSnapshot failed: %v", err)
+				}
+				if err := sc.RemoveNode("removed-node"); err != nil {
+					t.Fatalf("RemoveNode(removed-node) failed: %v", err)
+				}
+			},
+			wantPresent: []string{"alive-node"},
+			wantAbsent:  []string{"removed-node"},
+		},
+		{
+			name: "keep removed node out of snapshot when another node is updated later",
+			setup: func(sc *SchedulerCache) {
+				addReadyNode(t, sc, "removed-node")
+				addReadyNode(t, sc, "alive-node")
+			},
+			prepareSnapshot: func(sc *SchedulerCache, snapshot *k8sutil.Snapshot) {
+				if err := sc.UpdateSnapshot(snapshot); err != nil {
+					t.Fatalf("seed UpdateSnapshot failed: %v", err)
+				}
+				if err := sc.RemoveNode("removed-node"); err != nil {
+					t.Fatalf("RemoveNode(removed-node) failed: %v", err)
+				}
+				if err := sc.UpdateSnapshot(snapshot); err != nil {
+					t.Fatalf("UpdateSnapshot after RemoveNode failed: %v", err)
+				}
+				node := util.BuildNode("alive-node", schedulingapi.BuildResourceList("8", "16Gi"), nil)
+				if err := sc.AddOrUpdateNode(node); err != nil {
+					t.Fatalf("AddOrUpdateNode(alive-node) failed: %v", err)
+				}
+			},
+			wantPresent:  []string{"alive-node"},
+			wantAbsent:   []string{"removed-node"},
+			wantMilliCPU: map[string]float64{"alive-node": 8000},
+		},
+		{
+			name: "use new node info after node is removed and added again",
+			setup: func(sc *SchedulerCache) {
+				addReadyNode(t, sc, "other-node")
+				addReadyNode(t, sc, "readded-node")
+			},
+			prepareSnapshot: func(sc *SchedulerCache, snapshot *k8sutil.Snapshot) {
+				if err := sc.UpdateSnapshot(snapshot); err != nil {
+					t.Fatalf("seed UpdateSnapshot failed: %v", err)
+				}
+				if err := sc.RemoveNode("readded-node"); err != nil {
+					t.Fatalf("RemoveNode(readded-node) failed: %v", err)
+				}
+				node := util.BuildNode("readded-node", schedulingapi.BuildResourceList("8", "16Gi"), nil)
+				if err := sc.AddOrUpdateNode(node); err != nil {
+					t.Fatalf("AddOrUpdateNode(readded-node) failed: %v", err)
+				}
+			},
+			wantPresent:  []string{"other-node", "readded-node"},
+			wantMilliCPU: map[string]float64{"other-node": 4000, "readded-node": 8000},
+		},
+		{
 			name: "empty cache keeps empty snapshot",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			sc, _ := mockForTest()
+			sc, schedulingQueue := mockForTest()
 			defer sc.cancel()
+			sc.ConflictAwareBinder = NewConflictAwareBinder(sc, schedulingQueue)
 
 			if tt.nodesInBinder != nil {
 				sc.BinderMutex.Lock()
@@ -173,6 +238,17 @@ func TestUpdateSnapshot(t *testing.T) {
 			for _, name := range tt.wantAbsent {
 				if _, ok := fwkNodes[name]; ok {
 					t.Errorf("expected node %q not in snapshot", name)
+				}
+			}
+
+			for name, want := range tt.wantMilliCPU {
+				node, err := snapshot.GetVolcanoNodeInfo(name)
+				if err != nil {
+					t.Errorf("GetVolcanoNodeInfo(%q) failed: %v", name, err)
+					continue
+				}
+				if got := node.Allocatable.MilliCPU; got != want {
+					t.Errorf("node %q allocatable milli CPU = %v, want %v", name, got, want)
 				}
 			}
 
