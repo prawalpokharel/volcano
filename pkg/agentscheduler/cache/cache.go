@@ -121,6 +121,9 @@ type SchedulerCache struct {
 
 	Nodes         map[string]*nodeInfoListItem // TODO: do we need to also add a separate lock for Nodes cache?
 	headNode      *nodeInfoListItem
+	// nodeRemovals counts the nodes RemoveNode has taken out of Nodes.
+	// A snapshot that was checked against the current count holds no removed node.
+	nodeRemovals int64
 	NodeList      []string
 	NodeShards    map[string]*schedulingapi.NodeShardInfo
 	NodesInBinder map[string]int //Candidate nodes wait to be checked in binder
@@ -999,13 +1002,7 @@ func (sc *SchedulerCache) UpdateSnapshot(snapshot *k8sutil.Snapshot) error {
 	klog.V(5).Infof("the snapshot is %v", snapshot)
 
 	snapshotGeneration := snapshot.GetGeneration()
-	// currentNodeNames record the names of nodes that exist in the cache for later deletion of nodes that do not exist in the snapshot.
-	currentNodeNames := make(map[string]bool)
 	var nodesToUpdate []*schedulingapi.NodeInfo
-
-	for _, node := range sc.Nodes {
-		currentNodeNames[node.info.Name] = true
-	}
 
 	// Traverse the doubly linked list starting from the head, only processing nodes whose Generation is greater than the previous snapshot's Generation.
 	for node := sc.headNode; node != nil; node = node.next {
@@ -1029,8 +1026,19 @@ func (sc *SchedulerCache) UpdateSnapshot(snapshot *k8sutil.Snapshot) error {
 	if sc.headNode != nil {
 		snapshot.SetGeneration(sc.headNode.info.Generation)
 	}
-	// Remove deleted nodes and rebuild node lists in place
-	snapshot.RemoveDeletedNodesFromSnapshot(currentNodeNames)
+	// A node leaves the cache only through RemoveNode, and the list walked above holds only nodes
+	// of the cache. So the snapshot can hold a node the cache no longer has only if a node was
+	// removed since this snapshot was last checked, or if it was never checked.
+	if snapshot.GetNodeRemovals() != sc.nodeRemovals {
+		// currentNodeNames record the names of nodes that exist in the cache for later deletion of nodes that do not exist in the snapshot.
+		currentNodeNames := make(map[string]bool, len(sc.Nodes))
+		for _, node := range sc.Nodes {
+			currentNodeNames[node.info.Name] = true
+		}
+		// Remove deleted nodes and rebuild node lists in place
+		snapshot.RemoveDeletedNodesFromSnapshot(currentNodeNames)
+		snapshot.SetNodeRemovals(sc.nodeRemovals)
+	}
 	klog.V(2).Infof("Snapshot updated: generation=%d, total nodes num=%d, updated nodes num=%d",
 		snapshot.GetGeneration(), len(snapshot.GetFwkNodeInfoMap()), len(nodesToUpdate))
 	return nil

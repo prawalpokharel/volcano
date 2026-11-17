@@ -381,6 +381,7 @@ func (sc *SchedulerCache) RemoveNode(nodeName string) error {
 	}
 	sc.removeNodeFromList(nodeName)
 	delete(sc.Nodes, nodeName)
+	sc.nodeRemovals++
 
 	evt := fwk.ClusterEvent{Resource: fwk.Node, ActionType: fwk.Delete}
 	sc.schedulingQueue.MoveAllToActiveOrBackoffQueue(klog.Background(), evt, node, nil, nil)

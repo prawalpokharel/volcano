@@ -49,6 +49,9 @@ type Snapshot struct {
 
 	// generation is the snapshot generation, used to identify whether the snapshot is stale.
 	generation int64
+	// nodeRemovals is the node removal count of the cache at the time deleted nodes were last
+	// removed from this snapshot. It is negative until that has happened once.
+	nodeRemovals int64
 
 	// nodeNameToIndex maps node name to index in both nodeInfoList for O(1) lookup
 	nodeNameToIndex map[string]int
@@ -96,6 +99,7 @@ func NewEmptySnapshot() *Snapshot {
 			nodeInfoList: make([]*api.NodeInfo, 0),
 		},
 		generation:            0,
+		nodeRemovals:          -1,
 		nodeNameToIndex:       make(map[string]int),
 		affinityNodeIndex:     make(map[string]int),
 		antiAffinityNodeIndex: make(map[string]int),
@@ -472,4 +476,14 @@ func (s *Snapshot) GetGeneration() int64 {
 
 func (s *Snapshot) SetGeneration(currentGeneration int64) {
 	s.generation = currentGeneration
+}
+
+// GetNodeRemovals returns the node removal count of the cache this snapshot was last checked
+// against, or a negative number when deleted nodes were never removed from this snapshot.
+func (s *Snapshot) GetNodeRemovals() int64 {
+	return s.nodeRemovals
+}
+
+func (s *Snapshot) SetNodeRemovals(nodeRemovals int64) {
+	s.nodeRemovals = nodeRemovals
 }
