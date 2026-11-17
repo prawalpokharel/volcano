@@ -379,7 +379,6 @@ func (sc *SchedulerCache) RemoveNode(nodeName string) error {
 			klog.Errorf("delete numatopo <%s/%s> failed.", numaInfo.Namespace, numaInfo.Name)
 		}
 	}
-	sc.removeNodeFromList(nodeName)
 	delete(sc.Nodes, nodeName)
 	sc.nodeRemovals++
 
